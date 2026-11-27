@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#111110">
+  <title>ZERO SAVE</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="header">
+    <div class="shell brand"><span class="mark" aria-hidden="true"></span>ZERO SAVE</div>
+  </header>
+  <main class="shell">
+    <h1>貯金を管理</h1>
+    <section class="summary" aria-labelledby="total-label">
+      <h2 id="total-label">積立総額</h2>
+      <p id="total">0円</p>
+    </section>
+    <p id="feedback" role="status"></p>
+    <section aria-labelledby="goals-label">
+      <div class="section-head">
+        <h2 id="goals-label">貯金目標</h2>
+        <button type="button" class="primary" id="add">＋ 目標を追加</button>
+      </div>
+      <p class="empty" id="empty">貯金目標を追加して、積立を始めましょう。</p>
+      <ul id="goals" class="goals"></ul>
+    </section>
+  </main>
+
+  <dialog id="editor" aria-labelledby="dialog-title">
+    <form id="goal-form">
+      <h2 id="dialog-title"></h2>
+      <label id="name-field">目標名
+        <input id="goal-name" type="text" maxlength="60">
+      </label>
+      <label id="amount-field"><span id="amount-label"></span>
+        <input id="amount" type="number" inputmode="numeric" min="1" step="1" max="9007199254740991">
+      </label>
+      <p id="delete-message" hidden></p>
+      <p id="form-error" role="alert" hidden></p>
+      <div class="actions">
+        <button type="button" id="cancel" autofocus>キャンセル</button>
+        <button type="submit" class="primary" id="submit"></button>
+      </div>
+    </form>
+  </dialog>
+
+  <template id="goal-template">
+    <li class="card">
+      <h3></h3>
+      <dl>
+        <div><dt>現在の貯金額</dt><dd class="saved"></dd></div>
+        <div><dt>目標金額</dt><dd class="target"></dd></div>
+      </dl>
+      <div class="progress-label"><span>達成率</span><strong></strong></div>
+      <progress max="100" aria-label="目標の達成率"></progress>
+      <div class="actions">
+        <button type="button" class="primary deposit">積み立てる</button>
+        <button type="button" class="edit">編集</button>
+        <button type="button" class="delete">削除</button>
+      </div>
+    </li>
+  </template>
+</body>
+</html>
