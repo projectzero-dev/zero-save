@@ -10,10 +10,11 @@
 </head>
 <body>
   <header class="header">
-    <div class="shell brand"><span class="mark" aria-hidden="true"></span>ZERO SAVE</div>
+    <div class="shell brand"><span class="mark" aria-hidden="true"></span>ZERO SAVE <span class="version">v0.3.0</span></div>
   </header>
   <main class="shell">
     <h1>貯金を管理</h1>
+    <p class="auto-note">自動積立はアプリ内の記録機能です。実際の銀行送金は行われません。</p>
     <section class="summary" aria-labelledby="total-label">
       <h2 id="total-label">積立総額</h2>
       <p id="total">0円</p>
@@ -41,6 +42,19 @@
       <label id="deadline-field" hidden>達成期限（任意）
         <input id="deadline" type="date" disabled>
       </label>
+      <fieldset id="auto-field" hidden>
+        <legend>自動積立</legend>
+        <label class="auto-toggle"><input id="auto-enabled" type="checkbox"> 自動積立を有効にする</label>
+        <div id="auto-settings" hidden>
+          <label>毎月の積立金額（円）
+            <input id="auto-amount" type="text" inputmode="numeric" disabled>
+          </label>
+          <label>毎月の積立日
+            <select id="auto-day" disabled></select>
+          </label>
+          <p class="auto-note">指定日がない月は月末に記録します。</p>
+        </div>
+      </fieldset>
       <p id="delete-message" hidden></p>
       <p id="form-error" role="alert" hidden></p>
       <div class="actions">
@@ -64,6 +78,15 @@
       </dl>
       <div class="progress-label"><span>達成率</span><strong></strong></div>
       <progress max="100" aria-label="目標の達成率"></progress>
+      <section class="plan">
+        <h4>自動積立プラン</h4>
+        <p class="auto-status"></p>
+        <dl>
+          <div><dt>残り積立回数</dt><dd class="plan-count"></dd></div>
+          <div><dt>達成予定日</dt><dd class="plan-date"></dd></div>
+          <div><dt>期限内に必要な月額</dt><dd class="plan-monthly"></dd></div>
+        </dl>
+      </section>
       <div class="actions">
         <button type="button" class="primary deposit">積み立てる</button>
         <button type="button" class="edit">編集</button>
@@ -80,6 +103,7 @@
     <li class="history-entry">
       <div>
         <p class="history-date"></p>
+        <p class="history-source" hidden>自動積立</p>
         <p class="history-amount"></p>
       </div>
       <div class="actions">

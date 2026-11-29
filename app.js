@@ -11,6 +11,9 @@ const form = byId('goal-form');
 const goalName = byId('goal-name');
 const amount = byId('amount');
 const deadline = byId('deadline');
+const autoEnabled = byId('auto-enabled');
+const autoAmount = byId('auto-amount');
+const autoDay = byId('auto-day');
 const feedback = byId('feedback');
 const addButton = byId('add');
 const template = byId('goal-template');
@@ -28,6 +31,7 @@ const modes = {
 
 let goals = [];
 let storageReadFailed = false;
+let storedSnapshot = null;
 let activeMode;
 let activeIndex;
 let activeDepositIndex;
@@ -35,6 +39,97 @@ let opener;
 
 const sumDeposits = (deposits) => deposits.reduce((total, entry) => total + entry.amount, 0);
 const dayMs = 86_400_000;
+const displayDate = (date) => date.replaceAll('-', '/');
+const datePart = (number) => String(number).padStart(2, '0');
+const monthOf = (date) => Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7)) - 1;
+const lastSupportedMonth = 9999 * 12 + 11;
+const validAmount = (value) => Number.isSafeInteger(value) && value > 0;
+
+function localDate(now = new Date()) {
+  return `${String(now.getFullYear()).padStart(4, '0')}-${datePart(now.getMonth() + 1)}-${datePart(now.getDate())}`;
+}
+
+function scheduledDate(month, day) {
+  const year = Math.floor(month / 12);
+  const monthIndex = month % 12;
+  const calendarYear = year < 100 ? year + 400 : year;
+  const end = new Date(Date.UTC(calendarYear, monthIndex + 1, 0)).getUTCDate();
+  return `${String(year).padStart(4, '0')}-${datePart(monthIndex + 1)}-${datePart(Math.min(day, end))}`;
+}
+
+function firstScheduleMonth(schedule, earliest) {
+  const from = schedule.startDate > earliest ? schedule.startDate : earliest;
+  const month = Math.max(monthOf(from), (schedule.lastMonth ?? -1) + 1);
+  return scheduledDate(month, schedule.day) < from ? month + 1 : month;
+}
+
+function stopIfReached(goal) {
+  return goal.saved >= goal.target && goal.auto?.enabled
+    ? { ...goal, auto: { ...goal.auto, enabled: false } }
+    : goal;
+}
+
+function recordDueDeposits(goal, today) {
+  goal = stopIfReached(goal);
+  const schedule = goal.auto;
+  if (!schedule?.enabled) return goal;
+
+  let month = firstScheduleMonth(schedule, schedule.startDate);
+  const currentMonth = monthOf(today);
+  if (month > currentMonth) return goal;
+  let date = scheduledDate(month, schedule.day);
+  if (date > today) return goal;
+
+  const deposits = [...goal.deposits];
+  let saved = goal.saved;
+  let lastMonth = schedule.lastMonth;
+  while (month <= currentMonth && date <= today && saved < goal.target) {
+    const amount = Math.min(schedule.amount, goal.target - saved);
+    deposits.push({ amount, date, automatic: true });
+    saved += amount;
+    lastMonth = month;
+    date = scheduledDate(++month, schedule.day);
+  }
+  return stopIfReached({ ...goal, saved, deposits, auto: { ...schedule, lastMonth } });
+}
+
+function updatePlans() {
+  const today = localDate();
+  Array.from(byId('goals').children).forEach((card, index) => {
+    const goal = goals[index];
+    const schedule = goal.auto;
+    const remaining = Math.max(0, goal.target - goal.saved);
+    const status = card.querySelector('.auto-status');
+    const count = card.querySelector('.plan-count');
+    const date = card.querySelector('.plan-date');
+    const monthly = card.querySelector('.plan-monthly');
+    status.textContent = schedule?.enabled
+      ? `ON・毎月${schedule.day}日（${yen(schedule.amount)}）`
+      : remaining === 0 ? '目標達成済み・自動積立停止中' : 'OFF・編集から設定できます';
+    count.textContent = remaining === 0 ? '0回' : '自動積立を設定してください';
+    date.textContent = remaining === 0 ? '達成済み' : '自動積立を設定してください';
+    monthly.textContent = remaining === 0 ? '0円' : '達成期限を設定してください';
+    if (remaining === 0) return;
+
+    if (goal.deadline && goal.deadline < today) monthly.textContent = '期限超過のため算出できません';
+    else if (goal.deadline) monthly.textContent = '自動積立を設定してください';
+    if (!schedule?.enabled) return;
+
+    const firstMonth = firstScheduleMonth(schedule, today);
+    const needed = Math.ceil(remaining / schedule.amount);
+    const finalMonth = firstMonth + needed - 1;
+    count.textContent = `${yenFormatter.format(needed)}回`;
+    date.textContent = finalMonth <= lastSupportedMonth
+      ? displayDate(scheduledDate(finalMonth, schedule.day))
+      : '表示できる日付の範囲外です';
+    if (!goal.deadline || goal.deadline < today) return;
+
+    const deadlineMonth = monthOf(goal.deadline);
+    const lastMonth = deadlineMonth - Number(scheduledDate(deadlineMonth, schedule.day) > goal.deadline);
+    const slots = lastMonth - firstMonth + 1;
+    monthly.textContent = slots > 0 ? yen(Math.ceil(remaining / slots)) : '期限内に積立予定日がありません';
+  });
+}
 
 function normalizeAmount(text) {
   return text.replace(/[０-９，]/g, (char) => String.fromCharCode(char.charCodeAt(0) - 0xfee0));
@@ -63,12 +158,22 @@ function refreshAtMidnight() {
   nextMidnight.setHours(24, 0, 0, 0);
   setTimeout(() => {
     updateDeadlines();
+    updatePlans();
     refreshAtMidnight();
   }, nextMidnight - Date.now() + 50);
 }
 
+function saveGoals(nextGoals) {
+  if (storageReadFailed || localStorage.getItem(storageKey) !== storedSnapshot) return false;
+  const serialized = JSON.stringify(nextGoals);
+  localStorage.setItem(storageKey, serialized);
+  storedSnapshot = serialized;
+  return true;
+}
+
 try {
   const stored = localStorage.getItem(storageKey);
+  storedSnapshot = stored;
   if (stored !== null) {
     const parsed = JSON.parse(stored);
     if (!Array.isArray(parsed) || !parsed.every((goal) =>
@@ -111,7 +216,7 @@ function render(openHistory = []) {
       card.querySelector('.deadline-info').hidden = false;
       const date = card.querySelector('.deadline-date');
       date.dateTime = goal.deadline;
-      date.textContent = goal.deadline.replaceAll('-', '/');
+      date.textContent = displayDate(goal.deadline);
     }
     card.querySelector('strong').textContent = rate > 0 && rate < 0.05
       ? '0.1%未満'
@@ -128,8 +233,10 @@ function render(openHistory = []) {
     for (let entryIndex = goal.deposits.length - 1; entryIndex >= 0; entryIndex--) {
       const entry = goal.deposits[entryIndex];
       const row = historyTemplate.content.firstElementChild.cloneNode(true);
-      const date = entry.date === null ? '日時不明（以前の積立分）' : dateFormatter.format(new Date(entry.date));
+      const date = entry.automatic ? displayDate(entry.date)
+        : entry.date === null ? '日時不明（以前の積立分）' : dateFormatter.format(new Date(entry.date));
       row.querySelector('.history-date').textContent = date;
+      row.querySelector('.history-source').hidden = !entry.automatic;
       row.querySelector('.history-amount').textContent = yen(entry.amount);
       for (const mode of ['correct', 'remove-deposit']) {
         const button = row.querySelector(`.${mode}`);
@@ -142,6 +249,7 @@ function render(openHistory = []) {
   });
   byId('goals').replaceChildren(...cards);
   updateDeadlines();
+  updatePlans();
 }
 
 function openEditor(mode, index, button, depositIndex) {
@@ -165,6 +273,12 @@ function openEditor(mode, index, button, depositIndex) {
   byId('deadline-field').hidden = !showName;
   deadline.disabled = !showName;
   deadline.value = showName ? goal?.deadline ?? '' : '';
+  byId('auto-field').hidden = !showName;
+  autoEnabled.disabled = !showName;
+  autoEnabled.checked = showName && Boolean(goal?.auto?.enabled);
+  autoAmount.value = showName ? goal?.auto?.amount ?? '' : '';
+  autoDay.value = showName ? goal?.auto?.day ?? 1 : 1;
+  updateAutoFields();
   byId('amount-field').hidden = deleting;
   amount.disabled = deleting;
   amount.required = !deleting;
@@ -184,15 +298,35 @@ function openEditor(mode, index, button, depositIndex) {
 
 function normalizeAmountInput(event) {
   if (event.isComposing) return;
-  const normalized = normalizeAmount(amount.value);
-  if (normalized === amount.value) return;
-  const { selectionStart, selectionEnd, selectionDirection } = amount;
-  amount.value = normalized;
-  amount.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
+  const input = event.currentTarget;
+  const normalized = normalizeAmount(input.value);
+  if (normalized === input.value) return;
+  const { selectionStart, selectionEnd, selectionDirection } = input;
+  input.value = normalized;
+  input.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
 }
 
-amount.addEventListener('input', normalizeAmountInput);
-amount.addEventListener('compositionend', normalizeAmountInput);
+function updateAutoFields() {
+  const show = !autoEnabled.disabled && autoEnabled.checked;
+  byId('auto-settings').hidden = !show;
+  autoAmount.disabled = !show;
+  autoDay.disabled = !show;
+}
+
+function scheduleFromForm(previous, today) {
+  if (!autoEnabled.checked) return previous && { ...previous, enabled: false };
+  const amount = parseAmount(autoAmount.value);
+  const day = Number(autoDay.value);
+  if (previous?.enabled && previous.amount === amount && previous.day === day) return previous;
+  return { enabled: true, amount, day, startDate: today, lastMonth: previous?.lastMonth ?? null };
+}
+
+for (const input of [amount, autoAmount]) {
+  input.addEventListener('input', normalizeAmountInput);
+  input.addEventListener('compositionend', normalizeAmountInput);
+}
+for (let day = 1; day <= 31; day++) autoDay.add(new Option(`${day}日`, day));
+autoEnabled.addEventListener('change', updateAutoFields);
 
 form.addEventListener('submit', (event) => {
   event.preventDefault();
@@ -201,8 +335,9 @@ form.addEventListener('submit', (event) => {
   const goal = nextGoals[activeIndex];
   const value = parseAmount(amount.value);
   const name = goalName.value.trim();
+  const today = localDate();
 
-  if (!amount.disabled && (!Number.isSafeInteger(value) || value < 1)) {
+  if (!amount.disabled && !validAmount(value)) {
     formError.textContent = '金額は1〜9,007,199,254,740,991円の整数で入力してください。カンマを使う場合は3桁ずつ区切ってください。';
     formError.hidden = false;
     amount.focus();
@@ -220,13 +355,30 @@ form.addEventListener('submit', (event) => {
     deadline.focus();
     return;
   }
+  if (!autoAmount.disabled && !validAmount(parseAmount(autoAmount.value))) {
+    formError.textContent = '毎月の積立金額は1〜9,007,199,254,740,991円の整数で入力してください。カンマを使う場合は3桁ずつ区切ってください。';
+    formError.hidden = false;
+    autoAmount.focus();
+    return;
+  }
+  if (!autoDay.disabled && !autoDay.value) {
+    formError.textContent = '毎月の積立日を選択してください。';
+    formError.hidden = false;
+    autoDay.focus();
+    return;
+  }
 
   switch (activeMode) {
     case 'add':
-      nextGoals.push({ name, target: value, saved: 0, deposits: [], deadline: deadline.value });
+      nextGoals.push(recordDueDeposits({
+        name, target: value, saved: 0, deposits: [], deadline: deadline.value,
+        auto: scheduleFromForm(undefined, today),
+      }, today));
       break;
     case 'edit':
-      nextGoals[activeIndex] = { ...goal, name, target: value, deadline: deadline.value };
+      nextGoals[activeIndex] = recordDueDeposits({
+        ...goal, name, target: value, deadline: deadline.value, auto: scheduleFromForm(goal.auto, today),
+      }, today);
       break;
     case 'deposit':
     case 'correct':
@@ -246,7 +398,7 @@ form.addEventListener('submit', (event) => {
         amount.focus();
         return;
       }
-      nextGoals[activeIndex] = { ...goal, saved, deposits };
+      nextGoals[activeIndex] = stopIfReached({ ...goal, saved, deposits });
       break;
     }
     case 'delete':
@@ -254,12 +406,18 @@ form.addEventListener('submit', (event) => {
       break;
   }
 
-  let message = modes[activeMode].message;
   try {
-    if (storageReadFailed) throw new Error('Storage unavailable');
-    localStorage.setItem(storageKey, JSON.stringify(nextGoals));
+    if (!saveGoals(nextGoals)) {
+      formError.textContent = storageReadFailed
+        ? '保存データを読み込めなかったため、変更を保存できません。'
+        : '別の画面でデータが更新されました。ページを再読み込みしてください。';
+      formError.hidden = false;
+      return;
+    }
   } catch {
-    message += ' この画面での変更を保存できませんでした。';
+    formError.textContent = '変更を保存できませんでした。もう一度お試しください。';
+    formError.hidden = false;
+    return;
   }
   const openHistory = Array.from(byId('goals').children, (card) => card.querySelector('.history').open);
   if (activeMode === 'delete') openHistory.splice(activeIndex, 1);
@@ -267,7 +425,7 @@ form.addEventListener('submit', (event) => {
   goals = nextGoals;
   editor.close();
   render(openHistory);
-  feedback.textContent = message;
+  feedback.textContent = modes[activeMode].message;
   const updatedCard = byId('goals').children[activeIndex];
   let focusTarget = updatedCard?.querySelector(`.${activeMode}`);
   if (activeMode === 'correct') {
@@ -285,6 +443,24 @@ editor.addEventListener('close', () => {
   if (opener?.isConnected) opener.focus();
 });
 
+function processStartupDeposits() {
+  const today = localDate();
+  const nextGoals = goals.map((goal) => recordDueDeposits(goal, today));
+  if (nextGoals.every((goal, index) => goal === goals[index])) return;
+  try {
+    if (!saveGoals(nextGoals)) throw new Error('Could not save automatic deposits');
+    const added = nextGoals.reduce((count, goal, index) => count + goal.deposits.length - goals[index].deposits.length, 0);
+    goals = nextGoals;
+    if (added > 0) feedback.textContent = `自動積立を${yenFormatter.format(added)}件記録しました。`;
+  } catch {
+    feedback.textContent = '自動積立を保存できませんでした。ページを再読み込みしてください。';
+  }
+}
+
+processStartupDeposits();
 render();
 refreshAtMidnight();
-window.addEventListener('focus', updateDeadlines);
+window.addEventListener('focus', () => {
+  updateDeadlines();
+  updatePlans();
+});
