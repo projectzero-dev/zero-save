@@ -36,7 +36,10 @@
         <input id="goal-name" type="text" maxlength="60">
       </label>
       <label id="amount-field"><span id="amount-label"></span>
-        <input id="amount" type="number" inputmode="numeric" min="1" step="1" max="9007199254740991">
+        <input id="amount" type="text" inputmode="numeric">
+      </label>
+      <label id="deadline-field" hidden>達成期限（任意）
+        <input id="deadline" type="date" disabled>
       </label>
       <p id="delete-message" hidden></p>
       <p id="form-error" role="alert" hidden></p>
@@ -53,6 +56,11 @@
       <dl>
         <div><dt>現在の貯金額</dt><dd class="saved"></dd></div>
         <div><dt>目標金額</dt><dd class="target"></dd></div>
+        <div><dt>残り必要金額</dt><dd class="remaining"></dd></div>
+        <div class="deadline-info" hidden>
+          <dt>達成期限</dt>
+          <dd><time class="deadline-date"></time><span class="deadline-status"></span></dd>
+        </div>
       </dl>
       <div class="progress-label"><span>達成率</span><strong></strong></div>
       <progress max="100" aria-label="目標の達成率"></progress>
@@ -60,6 +68,23 @@
         <button type="button" class="primary deposit">積み立てる</button>
         <button type="button" class="edit">編集</button>
         <button type="button" class="delete">削除</button>
+      </div>
+      <details class="history">
+        <summary>積立履歴 <span class="history-count"></span></summary>
+        <p class="history-empty">積立履歴はまだありません。</p>
+        <ul class="history-list"></ul>
+      </details>
+    </li>
+  </template>
+  <template id="history-template">
+    <li class="history-entry">
+      <div>
+        <p class="history-date"></p>
+        <p class="history-amount"></p>
+      </div>
+      <div class="actions">
+        <button type="button" class="correct">訂正</button>
+        <button type="button" class="remove-deposit delete">削除</button>
       </div>
     </li>
   </template>
